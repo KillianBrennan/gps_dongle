@@ -1,7 +1,5 @@
-// Wireless GPS dongle: NEO-6M -> ESP32-C3 -> WiFi (TCP/UDP NMEA) + BLE (Nordic UART)
+// Wireless GPS dongle: u-blox GPS -> ESP32-C3 -> BLE (Nordic UART Service, NMEA)
 #include <Arduino.h>
-#include <WiFi.h>
-#include <WiFiUdp.h>
 #include <Wire.h>
 #include <U8g2lib.h>
 #include <TinyGPSPlus.h>
@@ -16,11 +14,6 @@ size_t lineLen = 0;
 
 // ---------- OLED ----------
 U8G2_SSD1306_72X40_ER_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
-
-// ---------- WiFi ----------
-WiFiServer tcpServer(NMEA_TCP_PORT);
-WiFiClient tcpClients[MAX_TCP_CLIENTS];
-WiFiUDP udp;
 
 // ---------- BLE (Nordic UART Service) ----------
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -73,55 +66,9 @@ void setupBLE() {
   adv->start();
 }
 
-void setupWiFi() {
-  bool sta = strlen(STA_SSID) > 0;
-  WiFi.mode(sta ? WIFI_AP_STA : WIFI_AP);
-  WiFi.softAP(AP_SSID, strlen(AP_PASS) ? AP_PASS : nullptr);
-  if (sta) WiFi.begin(STA_SSID, STA_PASS);
-  WiFi.setSleep(false);
-  tcpServer.begin();
-  tcpServer.setNoDelay(true);
-}
-
-int tcpClientCount() {
-  int n = 0;
-  for (auto &c : tcpClients) if (c && c.connected()) n++;
-  return n;
-}
-
-void acceptClients() {
-  WiFiClient incoming = tcpServer.accept();
-  if (!incoming) return;
-  for (auto &c : tcpClients) {
-    if (!c || !c.connected()) {
-      c.stop();
-      c = incoming;
-      c.setNoDelay(true);
-      return;
-    }
-  }
-  incoming.stop();  // full
-}
-
 // Send one complete NMEA sentence (including \r\n) to every consumer
 void broadcastLine(const char *s, size_t n) {
   Serial.write((const uint8_t *)s, n);
-
-  for (auto &c : tcpClients)
-    if (c && c.connected()) c.write((const uint8_t *)s, n);
-
-#if NMEA_UDP_PORT
-  IPAddress bcast = WiFi.softAPIP();
-  bcast[3] = 255;
-  udp.beginPacket(bcast, NMEA_UDP_PORT);
-  udp.write((const uint8_t *)s, n);
-  udp.endPacket();
-  if (WiFi.status() == WL_CONNECTED) {
-    udp.beginPacket(WiFi.broadcastIP(), NMEA_UDP_PORT);
-    udp.write((const uint8_t *)s, n);
-    udp.endPacket();
-  }
-#endif
 
   if (bleClients > 0 && bleTx) {
     // Notifications are limited to MTU-3 bytes; chunk at 20 to be safe with any central
@@ -164,8 +111,8 @@ void drawOLED() {
   char alt[8] = "---m";
   if (fix && gps.altitude.isValid()) snprintf(alt, sizeof alt, "%dm", (int)lround(gps.altitude.meters()));
   char cl[8];
-  snprintf(cl, sizeof cl, "W%d B%d", tcpClientCount(), (int)bleClients);
-  snprintf(l[3], sizeof l[3], "%-*s%s", 14 - (int)strlen(cl), alt, cl);  // alt left, clients right
+  snprintf(cl, sizeof cl, "BLE%d", (int)bleClients);
+  snprintf(l[3], sizeof l[3], "%-*s%s", 14 - (int)strlen(cl), alt, cl);  // alt left, BLE clients right
 
   oled.clearBuffer();
   oled.setFont(u8g2_font_5x8_tf);
@@ -174,6 +121,9 @@ void drawOLED() {
 }
 
 void setup() {
+  // 80 MHz is the lowest clock the BLE controller supports; forwarding ~500 B/s of
+  // NMEA needs almost nothing. WiFi is never started, so its radio stays off.
+  setCpuFrequencyMhz(80);
   Serial.begin(115200);
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, HIGH);
@@ -193,13 +143,11 @@ void setup() {
   oled.drawStr(0, 19, "starting...");
   oled.sendBuffer();
 
-  setupWiFi();
   setupBLE();
 }
 
 void loop() {
   pumpGPS();
-  acceptClients();
 
   static uint32_t lastDraw = 0;
   if (millis() - lastDraw > 500) {
