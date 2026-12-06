@@ -45,10 +45,10 @@ gpsd (`gpsd -N tcp://192.168.4.1:10110`), `nc 192.168.4.1 10110`.
 
 ## OLED
 
-    FIX S07        fix status, satellites in use
-     47.37689      latitude
-      8.54169      longitude
-    W1 B0          WiFi TCP clients, BLE clients
+    FIX 7 10:16:08    fix (or ---), satellites in use, UTC time
+     46.95488         latitude
+      7.43364         longitude
+    586m    W1 B0     altitude, WiFi TCP clients, BLE clients
 
 "no data!" means no bytes are coming from the GPS. Check TX/RX wiring and power.
 The blue LED blinks while searching for a fix and stays on once it has one.

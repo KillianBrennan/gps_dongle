@@ -149,24 +149,29 @@ void pumpGPS() {
 void drawOLED() {
   char l[4][16];
   bool fix = gps.location.isValid() && gps.location.age() < 3000;
-  snprintf(l[0], sizeof l[0], "%s S%02u", fix ? "FIX" : "NOFIX",
-           gps.satellites.isValid() ? (unsigned)gps.satellites.value() : 0);
+  unsigned sats = gps.satellites.isValid() ? (unsigned)gps.satellites.value() : 0;
+  char clock[9] = "--:--:--";
+  if (gps.time.isValid() && gps.time.age() < 3000)
+    snprintf(clock, sizeof clock, "%02d:%02d:%02d", gps.time.hour(), gps.time.minute(), gps.time.second());
+  snprintf(l[0], sizeof l[0], "%s%2u %s", fix ? "FIX" : "---", sats, clock);
   if (fix) {
     snprintf(l[1], sizeof l[1], "%9.5f", gps.location.lat());
     snprintf(l[2], sizeof l[2], "%9.5f", gps.location.lng());
   } else {
-    snprintf(l[1], sizeof l[1], "chars %lu", (unsigned long)(gps.charsProcessed() % 100000));
-    snprintf(l[2], sizeof l[2], "%s", gps.charsProcessed() ? "searching" : "no data!");
+    snprintf(l[1], sizeof l[1], "%s", gps.charsProcessed() ? "searching" : "no data!");
+    l[2][0] = 0;
   }
-  snprintf(l[3], sizeof l[3], "W%d B%d", tcpClientCount(), (int)bleClients);
+  char alt[8] = "---m";
+  if (fix && gps.altitude.isValid()) snprintf(alt, sizeof alt, "%dm", (int)lround(gps.altitude.meters()));
+  char cl[8];
+  snprintf(cl, sizeof cl, "W%d B%d", tcpClientCount(), (int)bleClients);
+  snprintf(l[3], sizeof l[3], "%-*s%s", 14 - (int)strlen(cl), alt, cl);  // alt left, clients right
 
   oled.clearBuffer();
   oled.setFont(u8g2_font_5x8_tf);
   for (int i = 0; i < 4; i++) oled.drawStr(0, 9 + i * 10, l[i]);
   oled.sendBuffer();
 }
-
-
 
 void setup() {
   Serial.begin(115200);
